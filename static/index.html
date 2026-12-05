@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>MedOps Voice Copilot — Gemini Live Agent</title>
+  <style>
+    body { font-family: 'Segoe UI', sans-serif; background: #0b1120; color: #e2e8f0; margin: 0; padding: 20px; }
+    .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #1e293b; padding-bottom: 14px; }
+    .badge { background: #1e293b; padding: 6px 14px; border-radius: 20px; font-size: 13px; color: #38bdf8; border: 1px solid #334155; }
+    .latency { color: #4ade80; font-weight: bold; }
+    .grid { display: grid; grid-template-columns: 1.1fr 1.2fr 1.1fr; gap: 18px; margin-top: 20px; }
+    .card { background: #111827; border: 1px solid #1f2937; border-radius: 12px; padding: 16px; }
+    .card h3 { margin-top: 0; font-size: 15px; color: #93c5fd; border-bottom: 1px solid #1f2937; padding-bottom: 8px; }
+    button { background: #2563eb; color: white; border: none; padding: 12px 20px; border-radius: 8px; font-size: 15px; cursor: pointer; font-weight: 600; }
+    button.stop { background: #dc2626; }
+    .log-box { background: #0f172a; border: 1px solid #1e293b; border-radius: 8px; padding: 10px; height: 260px; overflow-y: auto; font-family: monospace; font-size: 12px; }
+    .citation-box { background: #0f172a; border-left: 4px solid #38bdf8; padding: 10px; border-radius: 6px; margin-bottom: 12px; font-size: 13px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { text-align: left; padding: 8px; border-bottom: 1px solid #1e293b; }
+    th { color: #94a3b8; }
+    .pill-high { background: #7f1d1d; color: #fca5a5; padding: 2px 8px; border-radius: 10px; font-size: 11px; }
+    .quick-prompts { margin-top: 12px; display: flex; flex-direction: column; gap: 6px; }
+    .prompt-btn { background: #1e293b; text-align: left; font-size: 12px; padding: 8px 10px; font-weight: normal; color: #cbd5e1; }
+    .prompt-btn:hover { background: #334155; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <h2 style="margin:0;">🎙️ MedOps Voice Copilot</h2>
+      <small style="color:#94a3b8;">Gemini Live Native Audio + Cross-Language Enterprise RAG + CMMS Execution</small>
+    </div>
+    <div style="display:flex; gap:12px; align-items:center;">
+      <div class="badge">Status: <span id="statusText">Disconnected</span></div>
+      <div class="badge">Response Latency: <span id="latencyVal" class="latency">-- ms</span></div>
+    </div>
+  </div>
+
+  <div class="grid">
+    <!-- Left: Voice Control & Quick Demo Prompts -->
+    <div class="card">
+      <h3>1. Live Voice Console (Hinglish + Barge-In)</h3>
+      <div style="display:flex; gap:10px; margin-bottom:14px;">
+        <button id="startBtn" onclick="startSession()">Start Live Mic</button>
+        <button id="stopBtn" class="stop" onclick="stopSession()" disabled>Stop</button>
+      </div>
+      <p style="font-size:12px; color:#94a3b8;">
+        Mic on karke Hinglish mein bolein. Agent bolte waqt aap beech mein interrupt bhi kar sakte hain.
+      </p>
+      <div class="quick-prompts">
+        <strong style="font-size:12px; color:#93c5fd;">Demo Flow (Bolne ke liye cues):</strong>
+        <button class="prompt-btn" onclick="sendText('OT-3 ke Bio-X panel mein Error E-04 aa raha hai, manual check karke batao kya issue hai?')">
+          Step 1: "OT-3 ke Bio-X panel mein Error E-04 aa raha hai..."
+        </button>
+        <button class="prompt-btn" onclick="sendText('Fuse F2 aur wiring check kar liya sab theek hai. Relay module stock mein hai kya?')">
+          Step 2 (Interrupt): "Fuse theek hai, relay module stock mein hai kya?"
+        </button>
+        <button class="prompt-btn" onclick="sendText('Theek hai OT-3 Bio-X panel ke liye high priority ticket bana do aur relay reserve kar lo')">
+          Step 3 (Action): "High priority ticket bana do aur relay reserve karo"
+        </button>
+        <button class="prompt-btn" onclick="sendText('Haan, confirm karo')">
+          Step 4 (Safety Confirm): "Haan, confirm karo"
+        </button>
+      </div>
+    </div>
+
+    <!-- Middle: Grounded Citation & Tool Execution Logs -->
+    <div class="card">
+      <h3>2. Grounded Manual Citation & Agent Logs</h3>
+      <div id="citationArea" class="citation-box">
+        <em>Waiting for technical query... (OEM Manual citation will appear here)</em>
+      </div>
+      <div id="agentLogs" class="log-box"></div>
+    </div>
+
+    <!-- Right: Live CMMS Tickets & Spare Inventory -->
+    <div class="card">
+      <h3>3. Live CMMS Work Orders & Spare Inventory</h3>
+      <strong style="font-size:12px; color:#4ade80;">Active Maintenance Tickets (SQLite DB)</strong>
+      <table>
+        <thead>
+          <tr><th>ID</th><th>Location</th><th>Equipment</th><th>Part</th><th>Priority</th></tr>
+        </thead>
+        <tbody id="ticketsTable"></tbody>
+      </table>
+
+      <div style="margin-top:18px;">
+        <strong style="font-size:12px; color:#38bdf8;">Live Spare-Part Inventory</strong>
+        <table>
+          <thead>
+            <tr><th>Code</th><th>Part Name</th><th>Qty</th><th>Bin</th></tr>
+          </thead>
+          <tbody id="inventoryTable"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let ws = null;
+    let audioCtx = null;
+    let micCtx = null;
+    let micStream = null;
+    let processor = null;
+    let nextPlayTime = 0;
+    let activeSources = [];
+
+    function addLog(text, color = "#cbd5e1") {
+      const box = document.getElementById("agentLogs");
+      const line = document.createElement("div");
+      line.style.color = color;
+      line.style.marginBottom = "6px";
+      line.textContent = `[${new Date().toLocaleTimeString()}] ${text}`;
+      box.appendChild(line);
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function stopAllPlayback() {
+      activeSources.forEach(src => { try { src.stop(); } catch(e) {} });
+      activeSources = [];
+      if (audioCtx) nextPlayTime = audioCtx.currentTime;
+    }
+
+    function playPcm24k(arrayBuffer) {
+      if (!audioCtx) return;
+      const int16 = new Int16Array(arrayBuffer);
+      const float32 = new Float32Array(int16.length);
+      for (let i = 0; i < int16.length; i++) float32[i] = int16[i] / 32768.0;
+
+      const buffer = audioCtx.createBuffer(1, float32.length, 24000);
+      buffer.getChannelData(0).set(float32);
+
+      const source = audioCtx.createBufferSource();
+      source.buffer = buffer;
+      source.connect(audioCtx.destination);
+
+      const now = audioCtx.currentTime;
+      if (nextPlayTime < now) nextPlayTime = now;
+      source.start(nextPlayTime);
+      nextPlayTime += buffer.duration;
+      activeSources.push(source);
+      source.onended = () => {
+        activeSources = activeSources.filter(s => s !== source);
+      };
+    }
+
+    async function startSession() {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 24000 });
+      const proto = location.protocol === "https:" ? "wss" : "ws";
+      ws = new WebSocket(`${proto}://${location.host}/ws/live`);
+      ws.binaryType = "arraybuffer";
+
+      ws.onopen = async () => {
+        document.getElementById("statusText").textContent = "Live (Listening)";
+        document.getElementById("startBtn").disabled = true;
+        document.getElementById("stopBtn").disabled = false;
+        addLog("Connected to Gemini Live WebSocket", "#4ade80");
+        await startMic();
+      };
+
+      ws.onmessage = (event) => {
+        if (event.data instanceof ArrayBuffer) {
+          playPcm24k(event.data);
+          return;
+        }
+        const msg = JSON.parse(event.data);
+        if (msg.type === "latency") {
+          const realMs = window._speechTs ? Math.round(performance.now() - window._speechTs) : msg.ms;
+          document.getElementById("latencyVal").textContent = `${realMs} ms`;
+          window._speechTs = null;
+        } else if (msg.type === "interrupted") {
+          stopAllPlayback();
+          addLog("User interrupted — cleared audio buffer", "#facc15");
+        } else if (msg.type === "tool_call") {
+          addLog(`TOOL CALL -> ${msg.tool}(${JSON.stringify(msg.args)})`, "#38bdf8");
+        } else if (msg.type === "tool_result") {
+          addLog(`TOOL RESULT <- ${msg.tool} OK`, "#a78bfa");
+          if (msg.tool === "search_oem_manuals" && msg.result.citations?.length) {
+            const c = msg.result.citations[0];
+            document.getElementById("citationArea").innerHTML = `
+              <strong>📄 Cited Source:</strong> ${c.manual} (${c.page})<br/>
+              <strong>🔧 Equipment:</strong> ${c.equipment} | <strong>Code:</strong> ${c.error_code}<br/>
+              <span style="color:#94a3b8;">${c.content}</span>
+            `;
+          }
+          refreshState();
+        } else if (msg.type === "error") {
+          addLog(`ERROR: ${msg.message}`, "#f87171");
+        }
+      };
+
+      ws.onclose = () => {
+        document.getElementById("statusText").textContent = "Disconnected";
+        document.getElementById("startBtn").disabled = false;
+        document.getElementById("stopBtn").disabled = true;
+      };
+    }
+
+    async function startMic() {
+      micCtx = new AudioContext({ sampleRate: 16000 });
+      micStream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true
+        }
+      });
+      const src = micCtx.createMediaStreamSource(micStream);
+      processor = micCtx.createScriptProcessor(1024, 1, 1);
+      const silentGain = micCtx.createGain();
+      silentGain.gain.value = 0;
+      processor.onaudioprocess = (e) => {
+        if (!ws || ws.readyState !== WebSocket.OPEN) return;
+        const input = e.inputBuffer.getChannelData(0);
+        const pcm16 = new Int16Array(input.length);
+        let energy = 0;
+        for (let i = 0; i < input.length; i++) {
+          energy += Math.abs(input[i]);
+          pcm16[i] = Math.max(-1, Math.min(1, input[i])) * 32767;
+        }
+        if ((energy / input.length) > 0.012) {
+          window._speechTs = performance.now();
+        }
+        ws.send(pcm16.buffer);
+      };
+      src.connect(processor);
+      processor.connect(silentGain);
+      silentGain.connect(micCtx.destination);
+    }
+
+    function stopSession() {
+      if (processor) { processor.disconnect(); processor = null; }
+      if (micCtx) { micCtx.close(); micCtx = null; }
+      if (micStream) { micStream.getTracks().forEach(t => t.stop()); micStream = null; }
+      if (ws) ws.close();
+      stopAllPlayback();
+    }
+
+    function sendText(text) {
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        alert("Pehle 'Start Live Mic' button click karein!");
+        return;
+      }
+      window._speechTs = performance.now();
+      addLog(`USER (Simulated): ${text}`, "#e2e8f0");
+      ws.send(JSON.stringify({ type: "text", text }));
+    }
+
+    async function refreshState() {
+      const res = await fetch("/api/state");
+      const data = await res.json();
+      document.getElementById("ticketsTable").innerHTML = data.tickets.map(t => `
+        <tr>
+          <td><strong>${t.ticket_id}</strong></td>
+          <td>${t.location}</td>
+          <td>${t.equipment}</td>
+          <td>${t.part_reserved}</td>
+          <td><span class="pill-high">${t.priority}</span></td>
+        </tr>
+      `).join("") || "<tr><td colspan='5' style='color:#64748b;'>No tickets raised yet</td></tr>";
+
+      document.getElementById("inventoryTable").innerHTML = data.inventory.map(i => `
+        <tr>
+          <td><strong>${i.part_code}</strong></td>
+          <td>${i.part_name}</td>
+          <td>${i.stock_qty}</td>
+          <td>${i.bin_location}</td>
+        </tr>
+      `).join("");
+    }
+
+    refreshState();
+  </script>
+</body>
+</html>
