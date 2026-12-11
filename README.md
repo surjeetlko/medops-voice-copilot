@@ -1,13 +1,16 @@
 # 🎙️ MedOps Voice Copilot
 
-A real-time, hands-free **Hinglish Voice AI Copilot** built for hospital biomedical engineers and plant technicians. Powered by **Google Gemini Live API** (`gemini-3.1-flash-live-preview`), FastAPI WebSockets, grounded OEM manual citations, and a live SQLite CMMS (inventory + maintenance work orders).
+A real-time, hands-free **Hinglish Voice AI Copilot** built for hospital biomedical engineers and plant technicians. Powered by **Google Gemini Live API** (`gemini-3.8-live`), FastAPI WebSockets, grounded OEM manual citations, and a live SQLite CMMS (inventory + maintenance work orders).
+
+- **Live Deployed Prototype (Google Cloud Run):** https://medops-voice-copilot-1046802429808.us-central1.run.app
+- **Health Check:** https://medops-voice-copilot-1046802429808.us-central1.run.app/health
 
 ---
 
 ## ✨ Key Features
 
 - **Real-Time Hinglish Voice & Barge-In:** Full-duplex 16 kHz PCM microphone streaming and 24 kHz PCM playback over WebSockets (`/ws/live`), with instant mid-sentence interruption handling (`server_content.interrupted`).
-- **Low-Latency Tuning:** Uses `gemini-3.1-flash-live-preview` with `ThinkingConfig(thinking_budget=0)`, `EndSensitivity.END_SENSITIVITY_HIGH` (`silence_duration_ms=300`), and 1024-sample Web Audio capture buffers.
+- **Low-Latency Tuning:** Uses `gemini-3.8-live` with `EndSensitivity.END_SENSITIVITY_HIGH` (`silence_duration_ms=300`) and 1024-sample Web Audio capture buffers.
 - **Grounded OEM Manual RAG:** Automatically calls `search_oem_manuals` before answering equipment error queries and cites exact manual names, sections, and page numbers in both voice and UI.
 - **Live CMMS Execution (SQLite):** Checks real-time spare-part stock and rack/bin locations (`check_spare_inventory`) and creates maintenance tickets while reserving parts (`create_maintenance_ticket`).
 - **Safety Read-Back Gate:** Verbally reads back ticket details (Location, Equipment, Issue, Spare Part) in Hinglish and waits for explicit user confirmation (`yes` / `haan` / `confirm`) before creating a ticket or deducting inventory.
@@ -20,7 +23,7 @@ A real-time, hands-free **Hinglish Voice AI Copilot** built for hospital biomedi
 ```mermaid
 flowchart LR
     Browser["Browser UI (static/index.html)<br/>16kHz Mic PCM + 24kHz Audio Playback"] <-->|"WebSocket /ws/live<br/>& REST /api/state"| FastAPI["FastAPI Backend (main.py)"]
-    FastAPI <-->|"Bidi Streaming<br/>gemini-3.1-flash-live-preview"| Gemini["Gemini Live API<br/>(Native Audio + VAD)"]
+    FastAPI <-->|"Bidi Streaming<br/>gemini-3.8-live"| Gemini["Gemini Live API<br/>(Native Audio + VAD)"]
     FastAPI -->|"Tool Calls"| Manuals["OEM_MANUALS<br/>(Grounded Knowledge)"]
     FastAPI -->|"SQLite Queries"| DB[("medops_cmms.db<br/>tickets & inventory")]
 ```
@@ -106,8 +109,30 @@ Open **http://127.0.0.1:8000** in Chrome/Edge (recommended for Web Audio & micro
 ## 🔌 API & Tool Reference
 
 - **`GET /`** — Serves the MedOps Voice Copilot web interface (`static/index.html`).
+- **`GET /health`** — Returns service status, active `LIVE_MODEL`, and backend (`vertexai` or `gemini-api`).
 - **`GET /api/state`** — Returns current `inventory` and `tickets` JSON from `medops_cmms.db`.
 - **`WS /ws/live`** — Bidirectional WebSocket bridging browser audio/text with Gemini Live API and executing:
   - `search_oem_manuals(query)`
   - `check_spare_inventory(part_keyword)`
   - `create_maintenance_ticket(location, equipment, issue_summary, priority, part_code)`
+
+---
+
+## ☁️ Google Cloud Run Deployment (Vertex AI)
+
+```bash
+gcloud run deploy medops-voice-copilot \
+  --source . \
+  --region us-central1 \
+  --allow-unauthenticated \
+  --session-affinity \
+  --timeout 3600 \
+  --set-env-vars USE_VERTEXAI=true,GOOGLE_CLOUD_PROJECT=YOUR_PROJECT_ID,GOOGLE_CLOUD_LOCATION=us-central1,LIVE_MODEL=gemini-3.8-live
+```
+
+---
+
+## 🔊 Noise-Testing Plan & Unit Economics
+
+- **Acoustic Conditioning:** WebRTC `echoCancellation`, `noiseSuppression`, `autoGainControl`, `64 ms` (`1024`-sample) PCM framing, live mic RMS meter (`0.012` speech threshold), and Gemini server VAD (`END_SENSITIVITY_HIGH`, `silence_duration_ms=300`).
+- **Unit Economics:** ~₹1.20–₹1.80 (`$0.015–$0.02`) per 3-minute troubleshooting session; ~₹4,300/month (`~$50/mo`) for a 1-hospital pilot (~1,500 queries/mo).

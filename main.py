@@ -14,15 +14,23 @@ from google.genai import types
 
 load_dotenv()
 
+USE_VERTEXAI = os.getenv("USE_VERTEXAI", "false").lower() == "true"
+VERTEX_PROJECT = os.getenv("GOOGLE_CLOUD_PROJECT", "")
+VERTEX_LOCATION = os.getenv("GOOGLE_CLOUD_LOCATION", "us-central1")
 API_KEY = os.getenv("GEMINI_API_KEY")
-if not API_KEY:
-    raise RuntimeError("GEMINI_API_KEY missing in .env file!")
+if not USE_VERTEXAI and not API_KEY:
+    raise RuntimeError("Set USE_VERTEXAI=true or provide GEMINI_API_KEY in .env!")
+
+def create_genai_client():
+    if USE_VERTEXAI:
+        return genai.Client(vertexai=True, project=VERTEX_PROJECT, location=VERTEX_LOCATION)
+    return genai.Client(api_key=API_KEY, http_options={"api_version": "v1alpha"})
 
 app = FastAPI(title="MedOps Voice Copilot")
 app.mount("/static", StaticFiles(directory="static"), name="static")
 
-DB_PATH = "medops_cmms.db"
-LIVE_MODEL = "gemini-3.1-flash-live-preview"
+DB_PATH = os.getenv("DB_PATH", "medops_cmms.db")
+LIVE_MODEL = os.getenv("LIVE_MODEL", "gemini-3.8-live")
 
 OEM_MANUALS = [
     {
@@ -64,8 +72,11 @@ OEM_MANUALS = [
     },
 ]
 
+def get_db():
+    return sqlite3.connect(DB_PATH, timeout=10.0, check_same_thread=False)
+
 def init_db():
-    conn = sqlite3.connect(DB_PATH)
+    conn = get_db()
     cur = conn.cursor()
     cur.execute("""
         CREATE TABLE IF NOT EXISTS inventory (
@@ -121,7 +132,7 @@ def search_oem_manuals(query: str) -> dict:
 
 def check_spare_inventory(part_keyword: str) -> dict:
     """Checks live spare-part availability and bin location in hospital/plant inventory."""
-    conn = sqlite3.connect(DB_PATH)
+    conn = get_db()
     cur = conn.cursor()
     cur.execute(
         "SELECT part_code, part_name, stock_qty, bin_location FROM inventory WHERE LOWER(part_code) LIKE ? OR LOWER(part_name) LIKE ?",
@@ -147,7 +158,7 @@ def create_maintenance_ticket(
     part_code: str = "",
 ) -> dict:
     """Creates a CMMS maintenance work order and reserves 1 unit of spare part if specified. ONLY call after user confirms read-back."""
-    conn = sqlite3.connect(DB_PATH)
+    conn = get_db()
     cur = conn.cursor()
     cur.execute("SELECT COUNT(*) FROM tickets")
     count = cur.fetchone()[0] + 101
@@ -178,9 +189,13 @@ def create_maintenance_ticket(
         "created_at": created_at,
     }
 
+@app.get("/health")
+def health():
+    return {"status": "ok", "model": LIVE_MODEL, "backend": "vertexai" if USE_VERTEXAI else "gemini-api"}
+
 @app.get("/api/state")
 def get_state():
-    conn = sqlite3.connect(DB_PATH)
+    conn = get_db()
     cur = conn.cursor()
     cur.execute("SELECT part_code, part_name, stock_qty, bin_location FROM inventory")
     inv = [{"part_code": r[0], "part_name": r[1], "stock_qty": r[2], "bin_location": r[3]} for r in cur.fetchall()]
@@ -221,7 +236,7 @@ TOOLS = [search_oem_manuals, check_spare_inventory, create_maintenance_ticket]
 @app.websocket("/ws/live")
 async def live_voice_ws(websocket: WebSocket):
     await websocket.accept()
-    client = genai.Client(api_key=API_KEY, http_options={"api_version": "v1alpha"})
+    client = create_genai_client()
 
     config = types.LiveConnectConfig(
         response_modalities=["AUDIO"],
@@ -230,7 +245,6 @@ async def live_voice_ws(websocket: WebSocket):
                 prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name="Puck")
             )
         ),
-        thinking_config=types.ThinkingConfig(thinking_budget=0),
         realtime_input_config=types.RealtimeInputConfig(
             automatic_activity_detection=types.AutomaticActivityDetection(
                 end_of_speech_sensitivity=types.EndSensitivity.END_SENSITIVITY_HIGH,

@@ -22,6 +22,9 @@
     .quick-prompts { margin-top: 12px; display: flex; flex-direction: column; gap: 6px; }
     .prompt-btn { background: #1e293b; text-align: left; font-size: 12px; padding: 8px 10px; font-weight: normal; color: #cbd5e1; }
     .prompt-btn:hover { background: #334155; }
+    .meter-wrap { background: #0f172a; border: 1px solid #1e293b; border-radius: 8px; padding: 10px; margin-bottom: 12px; }
+    .meter-bar { height: 8px; background: #1e293b; border-radius: 4px; overflow: hidden; margin-top: 6px; }
+    .meter-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #22c55e, #38bdf8, #f59e0b); transition: width 0.08s linear; }
   </style>
 </head>
 <body>
@@ -30,7 +33,8 @@
       <h2 style="margin:0;">🎙️ MedOps Voice Copilot</h2>
       <small style="color:#94a3b8;">Gemini Live Native Audio + Cross-Language Enterprise RAG + CMMS Execution</small>
     </div>
-    <div style="display:flex; gap:12px; align-items:center;">
+    <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap;">
+      <div class="badge">Model: <span style="color:#a78bfa; font-weight:600;">gemini-3.8-live</span></div>
       <div class="badge">Status: <span id="statusText">Disconnected</span></div>
       <div class="badge">Response Latency: <span id="latencyVal" class="latency">-- ms</span></div>
     </div>
@@ -47,6 +51,13 @@
       <p style="font-size:12px; color:#94a3b8;">
         Mic on karke Hinglish mein bolein. Agent bolte waqt aap beech mein interrupt bhi kar sakte hain.
       </p>
+      <div class="meter-wrap">
+        <div style="display:flex; justify-content:space-between; font-size:11px; color:#94a3b8;">
+          <span>Audio Input (16kHz PCM · AEC + NS + AGC)</span>
+          <span id="vadState" style="color:#38bdf8;">Idle</span>
+        </div>
+        <div class="meter-bar"><div id="audioMeterFill" class="meter-fill"></div></div>
+      </div>
       <div class="quick-prompts">
         <strong style="font-size:12px; color:#93c5fd;">Demo Flow (Bolne ke liye cues):</strong>
         <button class="prompt-btn" onclick="sendText('OT-3 ke Bio-X panel mein Error E-04 aa raha hai, manual check karke batao kya issue hai?')">
@@ -218,8 +229,16 @@
           energy += Math.abs(input[i]);
           pcm16[i] = Math.max(-1, Math.min(1, input[i])) * 32767;
         }
-        if ((energy / input.length) > 0.012) {
+        const vadEl = document.getElementById("vadState");
+        const fillEl = document.getElementById("audioMeterFill");
+        const avgEnergy = energy / input.length;
+        const pct = Math.min(100, Math.round(avgEnergy * 900));
+        if (fillEl) fillEl.style.width = `${pct}%`;
+        if (avgEnergy > 0.012) {
           window._speechTs = performance.now();
+          if (vadEl) { vadEl.textContent = "Speech Active"; vadEl.style.color = "#4ade80"; }
+        } else {
+          if (vadEl) { vadEl.textContent = "Listening (Noise Gate)"; vadEl.style.color = "#38bdf8"; }
         }
         ws.send(pcm16.buffer);
       };
@@ -233,6 +252,10 @@
       if (micCtx) { micCtx.close(); micCtx = null; }
       if (micStream) { micStream.getTracks().forEach(t => t.stop()); micStream = null; }
       if (ws) ws.close();
+      const vadEl = document.getElementById("vadState");
+      const fillEl = document.getElementById("audioMeterFill");
+      if (vadEl) { vadEl.textContent = "Idle"; vadEl.style.color = "#94a3b8"; }
+      if (fillEl) fillEl.style.width = "0%";
       stopAllPlayback();
     }
 
